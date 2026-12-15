@@ -1,0 +1,24 @@
+# Ouster OS1-64 on the Unitree As2 (legged_unitree_description urdf/common/ouster_os1.xacro, mount in
+# urdf/as2/const.xacro), laid by fast_lio_slam_launch.xml robot_type:=as2 over fast_lio_airy.yaml: the mount and
+# the keys of the lidar. The OS1 reaches FAST-LIO the way the Airy does (same topics, legged_gazebo
+# airy_points_relay with gap_deg 0 emits rslidar_sdk XYZIRT), so lidar_type stays 5.
+# Mount, from as2/const.xacro (estimate, measure on the real robot): the rslidar frame is the OS1 optical center at
+#   lidar_mount_x = 0.283, 0, lidar_mount_z = 0.078 in base, upright (lidar_mount_pitch 0): body_in_base is that
+#   point, imu_R and extrinsic_R the identity, extrinsic_T zero (the IMU and the points are both in rslidar).
+/**:
+    ros__parameters:
+        point_filter_num: 3              # 1024 x 64 = 65536 points per scan, every 3rd: 21845 (Airy: 21600)
+        preprocess:
+            scan_line: 64
+            blind: 0.5                   # OS1 min range; also the head shell around it
+        mapping:
+            det_range: 120.0             # OS1 max range
+            extrinsic_T: [0.0, 0.0, 0.0]
+            extrinsic_R: [1.0, 0.0, 0.0,
+                          0.0, 1.0, 0.0,
+                          0.0, 0.0, 1.0]
+            imu_R: [1.0, 0.0, 0.0,
+                    0.0, 1.0, 0.0,
+                    0.0, 0.0, 1.0]
+        frames:
+            body_in_base: [0.283, 0.0, 0.078]

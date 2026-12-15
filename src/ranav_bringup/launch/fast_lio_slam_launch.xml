@@ -22,9 +22,10 @@
   <arg name="config"
        default="$(find-pkg-share ranav_bringup)/config/$(eval &quot;'fast_lio_airy_real.yaml' if '$(var lidar)' == 'real' else 'fast_lio_airy.yaml'&quot;)"
        description="FAST-LIO parameters; by default the ones of the lidar: fast_lio_airy.yaml (sim) or fast_lio_airy_real.yaml (real)"/>
-  <arg name="robot_type" default="aliengo" description="Robot the Airy is mounted on (go2: its mount, fast_lio_airy_go2[_slam_box].yaml, over the others). The one of the world/hw launch and of the controller">
+  <arg name="robot_type" default="aliengo" description="Robot the Airy is mounted on (go2: its mount, fast_lio_airy_go2[_slam_box].yaml, over the others; as2: the Ouster OS1-64 in its head, fast_lio_os1_as2.yaml). The one of the world/hw launch and of the controller">
     <choice value="aliengo"/>
     <choice value="go2"/>
+    <choice value="as2"/>
   </arg>
   <arg name="slam_box" default="false"
        description="The Airy is the one in the slam box on the back of the trunk (slam_box:=true of the world/hw launch): its mount (body_in_base, imu_R, extrinsic_R) from fast_lio_airy_slam_box.yaml (sim) or fast_lio_airy_real_slam_box.yaml (real), over config"/>
@@ -58,6 +59,11 @@
   <let name="robot_mount" value="$(var mount_config)"/>
   <let if="$(equals $(var robot_type) go2)" name="robot_mount"
        value="$(find-pkg-share ranav_bringup)/config/$(eval &quot;'fast_lio_airy_go2_slam_box.yaml' if '$(var slam_box)' == 'true' else 'fast_lio_airy_go2.yaml'&quot;)"/>
+  <!-- As2: not an Airy but the Ouster OS1-64 on the same topics and frame (rslidar), in the head: its mount and lidar
+       keys (scan_line, blind, point_filter_num, det_range) from fast_lio_os1_as2.yaml, loaded last. Sim only, no
+       slam box -->
+  <let if="$(equals $(var robot_type) as2)" name="robot_mount"
+       value="$(find-pkg-share ranav_bringup)/config/fast_lio_os1_as2.yaml"/>
 
   <node pkg="fast_lio" exec="fastlio_mapping" name="laser_mapping" output="screen">
     <param from="$(var config)"/>

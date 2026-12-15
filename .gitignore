@@ -72,6 +72,7 @@ install/
 log/
 models/
 .venv/
+.venv-stats/
 .setup-tmp/
 ranav_env.sh
 fastdds_shm_16mb.xml

@@ -1,0 +1,21 @@
+# terrain_airy.yaml with the As2 and its Ouster OS1-64, laid over it by explore_warehouse_launch.xml and
+# far_planner_launch.xml robot_type:=as2 : only the keys that follow the lidar height. By the rules of
+# terrain_airy.yaml:
+#  - sensorHeight: base height 0.352 when standing (As2 walking tests) + OS1 optical center z 0.078
+#    (lidar_mount_z of legged_unitree_description urdf/as2/const.xacro, the rslidar frame) = 0.43.
+#  - height window around the lidar: from 0.18 m below the floor (-0.61) to vehicleHeight 1.0 above it, plus the
+#    0.02 m that terrain_airy.yaml adds (0.59).
+#  - terrainUnderVehicle: the floor, -sensorHeight.
+# The OS1 is upright with -22.5 deg below the horizon: it sees the floor from ~1 m around the robot.
+/**/terrainAnalysis:
+    ros__parameters:
+        sensorHeight: 0.43
+        minRelZ: -0.61
+        maxRelZ: 0.59
+
+/**/terrainAnalysisExt:
+    ros__parameters:
+        sensorHeight: 0.43
+        lowerBoundZ: -0.61
+        upperBoundZ: 0.59
+        terrainUnderVehicle: -0.43

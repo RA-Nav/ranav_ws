@@ -13,9 +13,10 @@
     <choice value="sim"/>
     <choice value="real"/>
   </arg>
-  <arg name="robot_type" default="aliengo" description="Robot the Airy is mounted on (go2: Airy mount of FAST-LIO and lidar height of the terrain nodes from terrain_airy_go2[_slam_box].yaml). The one of the world/hw launch and of the controller">
+  <arg name="robot_type" default="aliengo" description="Robot the Airy is mounted on (go2: Airy mount of FAST-LIO and lidar height of the terrain nodes from terrain_airy_go2[_slam_box].yaml; as2: the Ouster OS1-64 in its head, fast_lio_os1_as2.yaml and terrain_os1_as2.yaml). The one of the world/hw launch and of the controller">
     <choice value="aliengo"/>
     <choice value="go2"/>
+    <choice value="as2"/>
   </arg>
   <arg name="slam_box" default="false" description="The Airy is the one in the slam box on the back of the trunk (slam_box:=true of the world/hw launch): its mount for FAST-LIO and its height for the terrain nodes (fast_lio_slam_launch.xml, far_planner_launch.xml)"/>
   <arg name="use_sim_time" default="$(eval &quot;'$(var lidar)' == 'sim'&quot;)" description="Default: true with lidar:=sim, false with lidar:=real"/>
