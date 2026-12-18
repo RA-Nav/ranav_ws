@@ -135,7 +135,7 @@ FASTDDS_PROFILE="$WS/fastdds_shm_16mb.xml"
 # submodules of third-party code stay at the commits it records for them. Cloned only where the folder is missing. The
 # sparse checkout applies to a submodule too, when sources checks it out.
 REPOS=(
-  "src/legged_control|idra-lab/legged_control|feature/aleingo_opti_pessi|public|"
+  "src/legged_control|idra-lab/legged_control|feature/aliengo_opti_pessi|public|"
   "src/autonomy_stack_go2|RA-Nav/autonomy_stack_go2|foxy-humble|public|"
   "src/tare_planner|RA-Nav/tare_planner|humble-jazzy|public|"
   "src/FAST_LIO_SLAM_ROS2|RA-Nav/FAST_LIO_SLAM_ROS2|main|public|"

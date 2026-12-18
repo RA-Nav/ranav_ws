@@ -1,7 +1,7 @@
 [submodule "src/legged_control"]
 	path = src/legged_control
 	url = https://github.com/idra-lab/legged_control.git
-	branch = feature/aleingo_opti_pessi
+	branch = feature/aliengo_opti_pessi
 [submodule "perception"]
 	path = src/perception
 	url = https://github.com/RA-Nav/perception
