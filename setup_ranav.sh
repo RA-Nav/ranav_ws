@@ -130,9 +130,9 @@ ENV_FILE="$WS/ranav_env.sh"
 FASTDDS_PROFILE="$WS/fastdds_shm_16mb.xml"
 
 # Repositories, as in .gitmodules: folder in the workspace (src/ ours, third_party/ the others) | GitHub repository |
-# branch | public or private | sparse checkout. All of them follow their branch (sync_sources), so a build can break
-# when upstream changes; the commits the workspace records for its submodules are only where they start from. The
-# submodules of third-party code stay at the commits it records for them. Cloned only where the folder is missing. The
+# branch | public or private | sparse checkout. Ours (src/) follow their branch (sync_sources); third-party code
+# (third_party/) stays at the commit the workspace records (pin_repo), its own submodules at the commits it records
+# for them, so that another machine builds the same code. Cloned only where the folder is missing. The
 # sparse checkout applies to a submodule too, when sources checks it out.
 REPOS=(
   "src/legged_control|idra-lab/legged_control|feature/aliengo_opti_pessi|public|"
@@ -564,6 +564,27 @@ sync_tree() {  # <folder in the workspace> <branch>
   done
 }
 
+# Third-party code is pinned: it stays at the commit the workspace records for it (not the tip of its branch, which
+# can need newer system packages, e.g. autoware_core main and apt's autoware_cmake), so every machine builds the same
+# code. One with local changes or not at the recorded commit for other reasons is left as it is, with a warning.
+pin_repo() {  # <folder in the workspace>
+  local dir=$1 d="$WS/$1" want have
+  [ -e "$d/.git" ] || return 0
+  want=$(git -C "$WS" ls-tree HEAD "$dir" | awk '$2 == "commit" {print $3}')
+  [ -n "$want" ] || { warn "$dir: no commit recorded in the workspace: left as it is"; return; }
+  have=$(git -C "$d" rev-parse HEAD)
+  if [ "$have" = "$want" ]; then info "$dir at the recorded ${want:0:8}"; return; fi
+  if [ "$DRY_RUN" = 1 ]; then echo "+ git -C $WS submodule update --init --recursive -- $dir (${want:0:8})"; return; fi
+  if [ -n "$(git -C "$d" status --porcelain --untracked-files=no --ignore-submodules=all)" ]; then
+    warn "$dir has local changes and is not at the recorded ${want:0:8}: left as it is"; return
+  fi
+  if retry git_cmd -C "$WS" submodule --quiet update --init --recursive -- "$dir"; then
+    info "$dir: ${have:0:8} -> recorded ${want:0:8}"
+  else
+    warn "$dir: cannot check out the recorded ${want:0:8}"
+  fi
+}
+
 sync_sources() {
   local r dir path ref access sparse
   unconfigure_rslidar
@@ -571,7 +592,7 @@ sync_sources() {
     IFS='|' read -r dir path ref access sparse <<<"$r"
     case "$dir" in
       src/*) sync_tree "$dir" "$ref" ;;
-      *) sync_repo "$dir" "$ref" ;;
+      *) pin_repo "$dir" ;;
     esac
   done
 }
