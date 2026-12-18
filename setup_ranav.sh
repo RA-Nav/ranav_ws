@@ -130,9 +130,10 @@ ENV_FILE="$WS/ranav_env.sh"
 FASTDDS_PROFILE="$WS/fastdds_shm_16mb.xml"
 
 # Repositories, as in .gitmodules: folder in the workspace (src/ ours, third_party/ the others) | GitHub repository |
-# branch | public or private | sparse checkout. Ours (src/) follow their branch (sync_sources); third-party code
-# (third_party/) stays at the commit the workspace records (pin_repo), its own submodules at the commits it records
-# for them, so that another machine builds the same code. Cloned only where the folder is missing. The
+# branch (where to commit; .gitmodules names it too) | public or private | sparse checkout. Every repository stays at
+# the commit the workspace records (pin_repo), nested submodules at the commits their parent records, so that another
+# machine builds the same code: to move one forward, commit its new pointer in the workspace. Cloned only where the
+# folder is missing. The
 # sparse checkout applies to a submodule too, when sources checks it out.
 REPOS=(
   "src/legged_control|idra-lab/legged_control|feature/aliengo_opti_pessi|public|"
@@ -147,7 +148,6 @@ REPOS=(
   "third_party/autoware_msgs|autowarefoundation/autoware_msgs|main|public|autoware_perception_msgs"
   "third_party/autoware_universe|autowarefoundation/autoware_universe|main|public|common/autoware_cuda_dependency_meta perception/autoware_lidar_centerpoint perception/autoware_multi_object_tracker perception/autoware_tensorrt_common perception/perception_utils sensing/autoware_cuda_utils"
   "third_party/autoware_core|autowarefoundation/autoware_core|main|public|common/autoware_agnocast_wrapper"
-  "third_party/autoware_cuda|autowarefoundation/autoware_cuda|main|public|"
   "third_party/cuda_blackboard|autowarefoundation/cuda_blackboard|main|public|"
   "third_party/muSSP|tier4/muSSP|tier4/main|public|"
   "third_party/negotiated|osrf/negotiated|master|public|negotiated negotiated_interfaces"
@@ -475,7 +475,7 @@ sparse_of() {  # <folder in the workspace>: the sparse checkout REPOS gives it (
 # The submodules of the workspace come at the commits it records. A clone without --recurse-submodules leaves their
 # folders empty, and an empty folder would pass for "already there" in clone_repo. Only the ones not checked out yet
 # are touched here, at any depth (legged_control's opti_pessi_* too): one already checked out (on a branch, with local
-# changes...) is left to sync_sources. A newly checked out one gets the sparse checkout of its REPOS entry.
+# changes...) is left to pin_repo. A newly checked out one gets the sparse checkout of its REPOS entry.
 init_submodules() {
   [ -f "$WS/.gitmodules" ] && [ -e "$WS/.git" ] || return 0
   local paths p top rel sparse
@@ -494,50 +494,6 @@ init_submodules() {
   done
 }
 
-# The repositories follow their branch: after a download they are on it, at the tip of origin, not detached at the
-# recorded commit. Nothing is lost: a repository with local changes, on another branch or with commits origin lacks
-# is left as it is, and branches are only fast-forwarded.
-sync_repo() {  # <folder in the workspace> <branch>
-  local dir=$1 branch=$2 d="$WS/$1" remote="origin/$2" cur pristine=""
-  [ -e "$d/.git" ] || return 0
-  if [ "$DRY_RUN" = 1 ]; then echo "+ git -C $d: switch to $branch, fast-forward to $remote"; return; fi
-  cur=$(git -C "$d" branch --show-current)
-  if [ -n "$cur" ] && [ "$cur" != "$branch" ]; then warn "$dir is on $cur, not $branch: left as it is"; return; fi
-  # a nested submodule at another commit is not a change of this repository: it is synced on its own
-  if [ -n "$(git -C "$d" status --porcelain --untracked-files=no --ignore-submodules=all)" ]; then
-    warn "$dir has local changes: not updated"; return
-  fi
-  # its submodules too are as recorded
-  [ -n "$(git -C "$d" status --porcelain --untracked-files=no)" ] || pristine=1
-  if ! retry git_cmd -C "$d" fetch --quiet origin "+refs/heads/$branch:refs/remotes/$remote"; then
-    warn "$dir: cannot fetch $branch: not updated"; return
-  fi
-  if [ -z "$cur" ]; then
-    if [ -z "$(git -C "$d" branch -r --contains HEAD)" ]; then
-      warn "$dir: detached HEAD with commits that are not on origin: left as it is"; return
-    fi
-  fi
-  if git -C "$d" show-ref --verify --quiet "refs/heads/$branch"; then
-    if ! git -C "$d" merge-base --is-ancestor "$branch" "$remote" &&
-      ! git -C "$d" merge-base --is-ancestor "$remote" "$branch"; then
-      warn "$dir: $branch and $remote have diverged: left as it is"; return
-    fi
-    if ! git -C "$d" switch --quiet "$branch"; then warn "$dir: cannot switch to $branch: not updated"; return; fi
-  elif ! git -C "$d" switch --quiet --create "$branch" --track "$remote"; then
-    warn "$dir: cannot create $branch: not updated"; return
-  fi
-  if ! git -C "$d" merge --quiet --ff-only "$remote"; then warn "$dir: cannot fast-forward $branch"; return; fi
-  # third-party code is built with the submodules its new commit records, whatever branch its .gitmodules names (acados)
-  if [[ "$dir" = third_party/* ]] && [ -f "$d/.gitmodules" ]; then
-    if [ -z "$pristine" ]; then
-      warn "$dir: submodules not at the recorded commits: left as they are (git submodule update --init --recursive)"
-    elif ! retry git_cmd -C "$d" submodule --quiet update --init --recursive; then
-      warn "$dir: cannot update its submodules"
-    fi
-  fi
-  info "$dir on $branch at $(git -C "$d" rev-parse --short HEAD)"
-}
-
 # configure_rslidar's edit is not a local change: undone here when it is the only one, made again after the update.
 unconfigure_rslidar() {
   local d="$WS/third_party/rslidar_sdk" f=CMakeLists.txt
@@ -546,43 +502,37 @@ unconfigure_rslidar() {
   if cmp -s <(git -C "$d" show "HEAD:$f" | sed "${RSLIDAR_SED[@]}") "$d/$f"; then git -C "$d" checkout --quiet -- "$f"; fi
 }
 
-# A repository and, at any depth, its submodules that have a branch in its .gitmodules (legged_control's opti_pessi_*).
-sync_tree() {  # <folder in the workspace> <branch>
-  sync_repo "$1" "$2"
-  local f="$WS/$1/.gitmodules" entry key path branch
-  local entries=()
-  [ -f "$f" ] || return 0
-  mapfile -t entries < <(git config -f "$f" --get-regexp '\.path$')
-  for entry in "${entries[@]}"; do
-    read -r key path <<<"$entry"
-    branch=$(git config -f "$f" "${key%.path}.branch") || continue
-    # one the update of its repository has just added
-    if [ ! -e "$WS/$1/$path/.git" ] && [ "$DRY_RUN" != 1 ]; then
-      retry git_cmd -C "$WS/$1" submodule update --init --recursive -- "$path"
-    fi
-    sync_tree "$1/$path" "$branch"
-  done
-}
-
-# Third-party code is pinned: it stays at the commit the workspace records for it (not the tip of its branch, which
-# can need newer system packages, e.g. autoware_core main and apt's autoware_cmake), so every machine builds the same
-# code. One with local changes or not at the recorded commit for other reasons is left as it is, with a warning.
+# Every repository is pinned: it stays at the commit its parent (the workspace, or legged_control for its
+# opti_pessi_* and acados_legged_controller) records for it, not at the tip of its branch, so every machine builds the
+# same code (a newer tip can need newer system packages: autoware_core main and apt's autoware_cmake). Nothing is lost:
+# one with local changes, or with commits after the recorded one (work in progress), is left as it is. Its nested
+# submodules are pinned the same way, at the commits it records.
 pin_repo() {  # <folder in the workspace>
-  local dir=$1 d="$WS/$1" want have
+  local dir=$1 d="$WS/$1" parent want have f entry key path
   [ -e "$d/.git" ] || return 0
-  want=$(git -C "$WS" ls-tree HEAD "$dir" | awk '$2 == "commit" {print $3}')
-  [ -n "$want" ] || { warn "$dir: no commit recorded in the workspace: left as it is"; return; }
+  parent=$(git -C "$(dirname "$d")" rev-parse --show-toplevel)
+  want=$(git -C "$parent" ls-tree HEAD "${d#"$parent"/}" | awk '$2 == "commit" {print $3}')
+  [ -n "$want" ] || { warn "$dir: no commit recorded for it: left as it is"; return; }
   have=$(git -C "$d" rev-parse HEAD)
-  if [ "$have" = "$want" ]; then info "$dir at the recorded ${want:0:8}"; return; fi
-  if [ "$DRY_RUN" = 1 ]; then echo "+ git -C $WS submodule update --init --recursive -- $dir (${want:0:8})"; return; fi
-  if [ -n "$(git -C "$d" status --porcelain --untracked-files=no --ignore-submodules=all)" ]; then
+  if [ "$have" = "$want" ]; then
+    info "$dir at the recorded ${want:0:8}"
+  elif git -C "$d" merge-base --is-ancestor "$want" HEAD 2>/dev/null; then
+    warn "$dir at ${have:0:8}, after the recorded ${want:0:8} (local work): left as it is"; return
+  elif [ -n "$(git -C "$d" status --porcelain --untracked-files=no --ignore-submodules=all)" ]; then
     warn "$dir has local changes and is not at the recorded ${want:0:8}: left as it is"; return
-  fi
-  if retry git_cmd -C "$WS" submodule --quiet update --init --recursive -- "$dir"; then
+  elif [ "$DRY_RUN" = 1 ]; then
+    echo "+ git -C $parent submodule update --init -- ${d#"$parent"/} (${want:0:8})"
+  elif retry git_cmd -C "$parent" submodule --quiet update --init -- "${d#"$parent"/}"; then
     info "$dir: ${have:0:8} -> recorded ${want:0:8}"
   else
-    warn "$dir: cannot check out the recorded ${want:0:8}"
+    warn "$dir: cannot check out the recorded ${want:0:8}"; return
   fi
+  f="$d/.gitmodules"
+  [ -f "$f" ] || return 0
+  while read -r key path; do
+    [ -e "$d/$path/.git" ] || { [ "$DRY_RUN" = 1 ] || retry git_cmd -C "$d" submodule --quiet update --init -- "$path"; }
+    pin_repo "$dir/$path"
+  done < <(git config -f "$f" --get-regexp '\.path$')
 }
 
 sync_sources() {
@@ -590,10 +540,7 @@ sync_sources() {
   unconfigure_rslidar
   for r in "${REPOS[@]}"; do
     IFS='|' read -r dir path ref access sparse <<<"$r"
-    case "$dir" in
-      src/*) sync_tree "$dir" "$ref" ;;
-      *) pin_repo "$dir" ;;
-    esac
+    pin_repo "$dir"
   done
 }
 

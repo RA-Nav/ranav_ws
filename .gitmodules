@@ -70,7 +70,3 @@
 	path = third_party/autoware_core
 	url = https://github.com/autowarefoundation/autoware_core.git
 	branch = main
-[submodule "autoware_cuda"]
-	path = third_party/autoware_cuda
-	url = https://github.com/autowarefoundation/autoware_cuda.git
-	branch = main
