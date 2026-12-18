@@ -85,3 +85,9 @@ thesis/
 benchmarks/
 docs/
 results/
+
+__pycache__/
+
+rosbag_*/
+
+.vscode/

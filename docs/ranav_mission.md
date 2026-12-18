@@ -8,6 +8,7 @@ inside the tare_planner and far_planner forks. [ranav_bringup](ranav_bringup.md)
 |---|---|---|---|
 | `opti_pessi_goal_bridge` (C++) | both mission launch files | Picks the OptiPessi goal from TARE's `/way_point` and paths or far_planner's route, keeping clearance from `/terrain_map`; with `relay_way_point` (`waypoint:=true`), relays `/way_point` as it is | tare_planner (as `tare_path_to_opti_pessi_goal.py` and `way_point_to_opti_pessi_goal.py`) |
 | `opti_pessi_obstacle_bridge` (C++) | `fast_lio_slam_launch.xml` with `tracker:=autoware` | Sends the pedestrians `autoware_multi_object_tracker` tracks to OptiPessi (`/opti_pessi/obstacles`), in place of `people_tracker` | lidar_perception (a trial branch, 2026-11-15) |
+| `opti_pessi_obstacle_fusion` (C++) | `explore_warehouse_launch.xml` with `yolo:=true` | Merges the camera obstacles (`yolo26_rgbd_detect`, in the cone in front of the camera) and the lidar ones (all around) into `/opti_pessi/obstacles` | — |
 | `tare_finish_merge_map.py` | `explore_warehouse_launch.xml` (`merge_map`) | Ends an exploration unattended: return home, stop, merge the map, save and prune the FAR graph | tare_planner |
 | `far_inspection_goals.py` | `far_planner_launch.xml` (`inspection`) | Sends the picked inspection points to far_planner, one after the other | far_planner |
 
@@ -82,11 +83,23 @@ stamp of the tracks it publishes nothing, not an empty array. The conversion has
 (`include/ranav_mission/opti_pessi_obstacles.hpp`); `legged_controllers` gives it its messages only (`CMakeLists.txt`
 imports their targets without `find_package(legged_controllers)`, which would load the controller stack).
 
+**Camera in front, lidar all around.** The controller replaces its obstacles with each message, so two publishers of
+`/opti_pessi/obstacles` erase each other. With `yolo:=true` of `explore_warehouse_launch.xml` the camera detector
+publishes on `/opti_pessi/obstacles/camera`, the lidar tracker (`people_tracker`, or `opti_pessi_obstacle_bridge`)
+on `/opti_pessi/obstacles/lidar` (`opti_pessi_obstacles_topic` of `fast_lio_slam_launch.xml`), and
+`opti_pessi_obstacle_fusion` sends, for each message of either, all the camera obstacles and the lidar ones outside
+the camera view: the cone of 69.4° (the D435i color imager the detector runs on; fixed, not a parameter) around
+the x axis of `camera_color_frame` (latest TF), from `min_range` (0.3 m) to `max_range` (10 m). A lidar obstacle closer than `merge_distance` (0.5 m) to a camera
+one is left out too: a person at the edge of the view takes one slot. When the last camera message is older than
+`max_age` (0.5 s) the lidar obstacles go through whole, the view included; when the lidar's is, the camera ones go
+alone. Without the camera TF the lidar ones go through whole as well. The merge is `fuseObstacles` of
+`include/ranav_mission/opti_pessi_obstacles.hpp`.
+
 ## Tests
 
 ```bash
 python3 -m pytest src/ranav_mission/test      # the scripts, ROS 2 sourced
-colcon test --packages-select ranav_mission   # the two bridges (gtest): build/ranav_mission/test_opti_pessi_goal,
+colcon test --packages-select ranav_mission   # the bridges and the fusion (gtest): build/ranav_mission/test_opti_pessi_goal,
                                               # build/ranav_mission/test_opti_pessi_obstacles
 ```
 

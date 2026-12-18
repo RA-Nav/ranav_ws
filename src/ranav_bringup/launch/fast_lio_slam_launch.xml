@@ -40,6 +40,8 @@
        description="With people:=true, who tracks the people OptiPessi keeps out of: people_tracker (lidar_perception) or autoware (autoware_multi_object_tracker, with ranav_mission opti_pessi_obstacle_bridge). people_tracker takes the people out of the scans in both"/>
   <arg name="opti_pessi_obstacles" default="true"
        description="With people:=true: the tracked people go to OptiPessiController on /opti_pessi/obstacles. false when another node publishes that topic (yolo26_rgbd_detect)"/>
+  <arg name="opti_pessi_obstacles_topic" default="/opti_pessi/obstacles"
+       description="With people:=true and opti_pessi_obstacles: the topic the tracked people go to. Another one when ranav_mission opti_pessi_obstacle_fusion merges them with the camera ones before the controller (explore_warehouse_launch.xml yolo:=true)"/>
   <arg name="save_directory" default="$(find-pkg-share map_generator)/save_data/"
        description="SC-PGO poses and keyframes, read by map_generator and the TARE/FAR launches (default: save_data/ of the map_generator package); its Scans/ subfolder is wiped on start"/>
 
@@ -89,13 +91,15 @@
        /cloud_registered -> /registered_scan_static for TARE (config/tare_aliengo.yaml) and for the terrain
        maps of far_planner (explore_warehouse_launch.xml, far_planner_launch.xml). Without it none of them gets scans. people:=false: unchanged. people:=true: without the tracked people (cloud adapter,
        autoware_lidar_centerpoint and tracker run too, see that launch), and the tracker hands the confirmed people
-       to OptiPessiController as obstacles (/opti_pessi/obstacles) unless opti_pessi_obstacles:=false, or
-       tracker:=autoware (below). -->
+       to OptiPessiController as obstacles (opti_pessi_obstacles_topic, /opti_pessi/obstacles) unless
+       opti_pessi_obstacles:=false, or tracker:=autoware (below). -->
   <let name="people_tracker_obstacles" value="$(var opti_pessi_obstacles)"/>
   <let if="$(equals $(var tracker) autoware)" name="people_tracker_obstacles" value="false"/>
   <!-- In a group: the arguments of an include would otherwise stay set for the rest of this file (opti_pessi_obstacles
        below) -->
   <group>
+    <!-- people_tracker publishes on obstacles.topic of its yaml, /opti_pessi/obstacles -->
+    <set_remap from="/opti_pessi/obstacles" to="$(var opti_pessi_obstacles_topic)"/>
     <include file="$(find-pkg-share lidar_perception)/launch/lidar_perception_launch.xml">
       <arg name="people" value="$(var people)"/>
       <arg name="centerpoint_model" value="$(var centerpoint_model)"/>
@@ -120,6 +124,7 @@
     <node if="$(var opti_pessi_obstacles)" pkg="ranav_mission" exec="opti_pessi_obstacle_bridge"
           name="opti_pessi_obstacle_bridge" output="screen">
       <param name="use_sim_time" value="$(var use_sim_time)"/>
+      <param name="obstacles_topic" value="$(var opti_pessi_obstacles_topic)"/>
     </node>
   </group>
 

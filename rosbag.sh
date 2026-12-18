@@ -15,9 +15,22 @@ TOPICS=(
     /aft_pgo_map
     /aft_pgo_odom
     /aft_pgo_path
+    # live lidar scan without people (dynamic_points_filter, frame camera_init) and the points it removed
+    /registered_scan_static
+    /perception/dynamic_points
+    # people detections and Autoware tracks (input of opti_pessi_obstacle_bridge)
+    /perception/detector/objects
+    /perception/autoware/tracks
+    # camera people detections (yolo:=true)
+    /yolo26_rgbd_detect/detections
+    # Qualisys ground truth (scripts/qualisys_bridge.py)
+    /qualisys/markers/pose
     # OptiPessi goal and obstacles (bridges of ranav_mission)
     /opti_pessi/goal
     /opti_pessi/obstacles
+    # with yolo:=true, the two inputs of opti_pessi_obstacle_fusion
+    /opti_pessi/obstacles/camera
+    /opti_pessi/obstacles/lidar
     # Acados MPC: predicted CoM/feet/footholds, obstacles seen by the MPC, solver monitor and statistics
     /mpc_predictions
     /mpc_obstacles

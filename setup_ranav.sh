@@ -48,7 +48,9 @@
 #   start ... --real        the robot instead of Gazebo: legged_unitree_hw real_robot_launch.xml (Unitree low-level
 #                           UDP; one of the changes below), ranav_bringup lidar:=real (the Airy driver, wall clock);
 #                           asks before the controller stands the robot up
-#   stop                    Ctrl-C to every window of the session, last first, then close it
+#   stop                    Ctrl-C to every window of the session: first the controller (robot or sim window, where
+#                           its controller manager runs, then the controller window), then the others last first;
+#                           then close it
 #   attach                  show the session (tmux: Ctrl-b n / Ctrl-b p next / previous window, Ctrl-b d detach)
 #
 # Options:
@@ -65,7 +67,24 @@
 #   --auto-start            start exploration/inspection: start at once (auto_start:=true) instead of waiting for
 #                           /start_exploration or the Start inspection button
 #   --person                start scenario: see above
-#   --real                  start: the real robot, see above
+#   --robot NAME            start/build: aliengo (default), go2 or as2. start passes robot_type to the world, the
+#                           controller and the ranav_bringup launches; build compiles the acados solver of that robot.
+#                           as2 (Ouster OS1-64 in the head): simulation only, no slam box; the controller needs its
+#                           config/as2 (legged_controllers, or acados_legged_controller with --controller acados)
+#   --controller NAME       start: opti-pessi (default, OptiPessiController of legged_controllers) or acados
+#                           (AcadosLeggedController: acados_legged_controller, its config/[<robot>/] files). Its solver
+#                           is compiled in, one robot at a time (c_generated_code for the Aliengo, c_generated_code_<robot>
+#                           for the others): start rebuilds acados_legged_controller when the one installed is another's
+#   --acados                start: the same as --controller acados
+#   --real                  start: the real robot, see above (Aliengo only: legged_unitree_hw has no Go2 / As2 SDK)
+#   --nuc                   start: the NUC on the front of the trunk (nuc:=true of the world/hw launch and controller)
+#   --slam-box              start: the Airy in the slam box on the back of the trunk (slam_box:=true of the world/hw
+#                           launch, the controller and the ranav_bringup launch)
+#   --tracker NAME          start: people_tracker (default) or autoware, who gives OptiPessi the lidar people
+#   --yolo                  start exploration: the camera people detector too (yolo:=true: camera in front, lidar all
+#                           around, ranav_mission opti_pessi_obstacle_fusion); with --real also the D435i
+#                           (realsense2_camera, align_depth.enable:=true). Needs camera_perception (build --camera)
+#   --launch-args "A:=x .." start: more arguments for the ranav_bringup launch (e.g. "rviz:=false yolo_threads:=2")
 #   --dry-run               deps/cuda/sources/venv/model/build: print the commands instead of running them
 #
 # Environment: RANAV_SESSION (tmux session, default ranav), JOBS (compile jobs, default from cores and memory),
@@ -84,6 +103,7 @@
 #   legged_control  legged_unitree_hw: SDK binary per architecture, /contact in the controllers' foot order,
 #                   launch/real_robot_launch.xml; legged_unitree_description gazebo.xacro:
 #                   sim:=false loads legged_unitree_hw/UnitreeHW_<sdk> (it loaded the empty legged_hw/LeggedHW)
+#                   (the legged_unitree_hw ones are in the local working copy of opti-pessi-acados-real, not pushed)
 set -Eeo pipefail
 trap 'echo "setup_ranav.sh: failed at line $LINENO: $BASH_COMMAND" >&2' ERR
 
@@ -197,10 +217,12 @@ APT_ROS=(
   ros-jazzy-diagnostic-updater ros-jazzy-eigen3-cmake-module ros-jazzy-tf-transformations ros-jazzy-rosbag2-storage-mcap
   ros-jazzy-autoware-cmake ros-jazzy-autoware-lint-common ros-jazzy-autoware-utils ros-jazzy-autoware-point-types
   ros-jazzy-autoware-object-recognition-utils ros-jazzy-tensorrt-cmake-module
+  ros-jazzy-rmw-zenoh-cpp
 )
 
 DRY_RUN=0 NO_CUDA=0 CAMERA=0 GUI=0 PEOPLE=true AUTO_START=false PERSON=0 BASHRC=0 RECOMPILE="" WORLD=warehouse IN_INSTALL=0
-REAL=0 DETECTOR=centerpoint
+REAL=0 DETECTOR=centerpoint ROBOT=aliengo CONTROLLER=opti-pessi NUC=false SLAM_BOX=false TRACKER=people_tracker YOLO=0
+LAUNCH_ARGS=""
 ARGS=()
 
 info() { printf '\033[1;34m==>\033[0m %s\n' "$*"; }
@@ -636,10 +658,10 @@ check_fixes() {
   grep -qs ARMV8A_ARM_CORTEX_A57 "$WS/third_party/ocs2/ocs2_sqp/blasfeo_catkin/CMakeLists.txt" || missing+=("ocs2: blasfeo_catkin ARM target")
   grep -qs 'TARGET GENERIC' "$WS/third_party/ocs2/ocs2_sqp/hpipm_catkin/CMakeLists.txt" || missing+=("ocs2: hpipm_catkin ARM target")
   grep -qs UNITREE_ARCH "$hw/CMakeLists.txt" || missing+=("legged_control: legged_unitree_hw SDK per architecture")
-  grep -qs 'UNITREE_LEGGED_SDK::FL_, UNITREE_LEGGED_SDK::RL_' "$hw/src/UnitreeHW.cpp" || missing+=("legged_control: UnitreeHW /contact foot order")
+  grep -qsF 'UNITREE_LEGGED_SDK::FL_, UNITREE_LEGGED_SDK::RL_' "$hw/src/UnitreeHW.cpp" || missing+=("legged_control: UnitreeHW /contact foot order")
   [ -f "$hw/launch/real_robot_launch.xml" ] || missing+=("legged_control: legged_unitree_hw/launch/real_robot_launch.xml")
   # shellcheck disable=SC2016  # literal xacro text
-  grep -qs 'UnitreeHW_$(arg unitree_sdk)' "$WS/src/legged_control/legged_examples/legged_unitree/legged_unitree_description/urdf/common/gazebo.xacro" ||
+  grep -qsF 'UnitreeHW_$(arg unitree_sdk)' "$WS/src/legged_control/legged_examples/legged_unitree/legged_unitree_description/urdf/common/gazebo.xacro" ||
     missing+=("legged_control: gazebo.xacro real hardware plugin")
   ((${#missing[@]})) || return 0
   warn "the workspace lacks fixes this script relies on (were they pushed?):"
@@ -800,6 +822,8 @@ if [ -d $CUDA_DIR/bin ]; then
   case ":\${LD_LIBRARY_PATH:-}:" in *":$CUDA_DIR/lib64:"*) ;; *) export LD_LIBRARY_PATH=$CUDA_DIR/lib64\${LD_LIBRARY_PATH:+:\$LD_LIBRARY_PATH} ;; esac
 fi
 export FASTRTPS_DEFAULT_PROFILES_FILE=$FASTDDS_PROFILE
+# Zenoh by default (needs a router: ros2 run rmw_zenoh_cpp rmw_zenohd); RMW_IMPLEMENTATION set before keeps its value
+export RMW_IMPLEMENTATION=\${RMW_IMPLEMENTATION:-rmw_zenoh_cpp}
 export ROS_LOG_DIR=$WS/log/ros
 export ACADOS_SOURCE_DIR=$WS/third_party/acados
 export ACADOS_STATIC_DIR=$WS/install/acados_static
@@ -842,6 +866,47 @@ check_ld_path() {
 }
 
 # --------------------------------------------------------------------------------------------------------------- build
+# acados_legged_controller: folder of the generated solver of --robot (scripts/model_gen.py --config config/<robot>/...)
+acados_generated_dir() { if [ "$ROBOT" = aliengo ]; then echo c_generated_code; else echo "c_generated_code_$ROBOT"; fi; }
+acados_share() { echo "$WS/install/acados_legged_controller/share/acados_legged_controller"; }
+acados_config_dir() { if [ "$ROBOT" = aliengo ]; then echo "$(acados_share)/config"; else echo "$(acados_share)/config/$ROBOT"; fi; }
+
+# The cmake arguments of the whole build (pinocchio, casadi, coal, hpp-fcl, acados solver of --robot), into CMAKE_ARGS
+set_cmake_args() {
+  CMAKE_ARGS=(-DCMAKE_BUILD_TYPE=Release "-Dpinocchio_DIR=$PINOCCHIO_DIR" "-DACADOS_GENERATED_DIR=$(acados_generated_dir)")
+  if [ -f "$CASADI_CMAKE_DIR/casadi-config.cmake" ]; then
+    CMAKE_ARGS+=("-Dcasadi_DIR=$CASADI_CMAKE_DIR")
+  fi
+  if [ -f "$COAL_CMAKE_DIR/coalConfig.cmake" ]; then
+    CMAKE_ARGS+=("-Dcoal_DIR=$COAL_CMAKE_DIR")
+  fi
+  if [ -f "$HPP_FCL_CMAKE_DIR/hpp-fclConfig.cmake" ]; then
+    CMAKE_ARGS+=("-Dhpp-fcl_DIR=$HPP_FCL_CMAKE_DIR")
+  fi
+}
+
+# start --controller acados: the installed controller must have the solver of --robot compiled in, else it is rebuilt
+# (only acados_legged_controller, in the install mode it was first built with)
+ensure_acados_solver() {
+  local want have marker
+  want=$(acados_generated_dir)
+  [ -f "$WS/src/legged_control/acados_legged_controller/$want/acados_solver_ocp_lipm_opti_pessi.h" ] ||
+    die "no acados solver for $ROBOT (src/legged_control/acados_legged_controller/$want): generate it with scripts/model_gen.py --config ../config/$ROBOT/config.yaml --out ../$want (acados_legged_controller/instruction.md)"
+  marker="$(acados_share)/acados_generated_dir"
+  have=$(cat "$marker" 2>/dev/null || true)
+  [ "$have" = "$want" ] && return 0
+  info "acados_legged_controller has the ${have:-unknown} solver, $ROBOT needs $want: rebuilding it"
+  # without it the package's CMake builds nothing (a machine without acados): the env file exports it
+  export ACADOS_STATIC_DIR="${ACADOS_STATIC_DIR:-$WS/install/acados_static}"
+  [ -f "$ACADOS_STATIC_DIR/lib/libacados.a" ] || die "static acados missing ($ACADOS_STATIC_DIR): ./setup_ranav.sh build"
+  set_cmake_args
+  local mode=()
+  [ -d "$WS/build/acados_legged_controller/ament_cmake_symlink_install" ] && mode=(--symlink-install)
+  (cd "$WS" && run colcon build --packages-select acados_legged_controller "${mode[@]}" --cmake-args "${CMAKE_ARGS[@]}") ||
+    die "acados_legged_controller build failed"
+  [ "$(cat "$marker" 2>/dev/null)" = "$want" ] || die "acados_legged_controller built, but $marker does not say $want"
+}
+
 build_targets_line() {
   local t=("${BUILD_TARGETS[@]}")
   [ "$CAMERA" = 1 ] && t+=(camera_perception)
@@ -869,17 +934,9 @@ cmd_build() {
   # Pinocchio's robotpkg config declares CasADi and Coal as dependencies even for consumers that do not use them.
   # Use its hpp-fcl compatibility package too; mixing it with ROS's legacy hpp/fcl headers conflicts with Coal.
   # Keep /opt/openrobots off CMAKE_PREFIX_PATH (it can shadow ROS/system libraries), and pass package dirs directly.
-  local cmake_args=(-DCMAKE_BUILD_TYPE=Release "-Dpinocchio_DIR=$PINOCCHIO_DIR")
-  if [ -f "$CASADI_CMAKE_DIR/casadi-config.cmake" ]; then
-    cmake_args+=("-Dcasadi_DIR=$CASADI_CMAKE_DIR")
-  fi
-  if [ -f "$COAL_CMAKE_DIR/coalConfig.cmake" ]; then
-    cmake_args+=("-Dcoal_DIR=$COAL_CMAKE_DIR")
-  fi
-  if [ -f "$HPP_FCL_CMAKE_DIR/hpp-fclConfig.cmake" ]; then
-    cmake_args+=("-Dhpp-fcl_DIR=$HPP_FCL_CMAKE_DIR")
-  fi
-  local common=(--parallel-workers "$workers" --cmake-args "${cmake_args[@]}")
+  # ACADOS_GENERATED_DIR: the acados solver of --robot compiled into acados_legged_controller
+  set_cmake_args
+  local common=(--parallel-workers "$workers" --cmake-args "${CMAKE_ARGS[@]}")
   local skip=()
   if [ "$NO_CUDA" = 1 ] || ! have_cuda; then
     [ "$NO_CUDA" = 1 ] || warn "CUDA / TensorRT not found ($CUDA_DIR): the people detector is not built (./setup_ranav.sh cuda)"
@@ -960,8 +1017,8 @@ wait_for() {  # <seconds> <what> <command...>
   echo " ok"
 }
 controller_manager_up() { ros2 service list --no-daemon | grep -qx /controller_manager/list_controllers; }
-controller_active() {
-  ros2 control list_controllers 2>/dev/null | sed 's/\x1b\[[0-9;]*m//g' | grep -E '^legged_controller[[:space:]]' | grep -qw active
+controller_active() {  # [name], default legged_controller (OptiPessiController)
+  ros2 control list_controllers 2>/dev/null | sed 's/\x1b\[[0-9;]*m//g' | grep -E "^${1:-legged_controller}[[:space:]]" | grep -qw active
 }
 # ros2 topic echo --timeout exits 0 when nothing came: look for the stamp instead. SIGINT, not SIGTERM, so that the
 # probe frees its Fast DDS shared memory.
@@ -995,9 +1052,15 @@ clean_stale_shm() {
 
 start_sim() {  # <world launch>
   if [ "$REAL" = 1 ]; then start_robot; return; fi
-  win sim "ros2 launch legged_unitree_description $1 server:=$([ "$GUI" = 1 ] && echo false || echo true)"
+  win sim "ros2 launch legged_unitree_description $1 server:=$([ "$GUI" = 1 ] && echo false || echo true) $(hw_args)"
   wait_for 180 "Gazebo and the controller manager" controller_manager_up ||
     stuck "no controller manager after 3 minutes. If the sim window is silent, stale /dev/shm/fastrtps_* files are the usual cause: stop everything, then rm /dev/shm/fastrtps_* /dev/shm/sem.fastrtps_*"
+}
+
+# controllers_yaml of the world/hardware launch: acados declares its own controller (config/[go2/]ros2_controllers.yaml)
+controllers_yaml_arg() {
+  [ "$CONTROLLER" = acados ] && echo " controllers_yaml:=$(acados_config_dir)/ros2_controllers.yaml"
+  true
 }
 
 confirm() {  # <question>: the user types yes, or nothing goes further
@@ -1023,23 +1086,35 @@ activates it stands the robot up. Robot lying on flat ground or hung up, nobody 
 FAST-LIO uses ranav_bringup config/fast_lio_airy_real.yaml: check its imu_R / extrinsic_R against the real mount
 before trusting the map. The Airy driver reads ranav_bringup config/rslidar_airy.yaml.
 EOF
-  win robot "ros2 launch legged_unitree_hw real_robot_launch.xml"
+  win robot "ros2 launch legged_unitree_hw real_robot_launch.xml $(hw_args)"
   wait_for 60 "the controller manager" controller_manager_up || stuck "no controller manager"
   confirm "Start the controller: the robot stands up."
 }
 
-start_controller() {  # <recompile true|false>
-  win controller "ros2 launch legged_controllers load_optipessicontroller_launch.xml rviz:=false recompile:=$1"
-  wait_for 600 "legged_controller active (solver libraries generated first)" controller_active || stuck "legged_controller not active"
+# Arguments of the world/hw launch: the robot, the mounts (--nuc, --slam-box) and, with --controller acados, the
+# controllers it loads
+hw_args() { echo "robot_type:=$ROBOT nuc:=$NUC slam_box:=$SLAM_BOX$(controllers_yaml_arg)"; }
+
+start_controller() {  # <recompile true|false> (OptiPessiController only)
+  if [ "$CONTROLLER" = acados ]; then
+    # params_file: the robot's config.yaml / task.info / reference.info, obstacles from /opti_pessi/obstacles, goal yaw
+    # on; the launch also starts the relay /opti_pessi/goal -> /goal_pose and odom_to_tf
+    win controller "ros2 launch acados_legged_controller load_controller_launch.xml robot_type:=$ROBOT rviz:=false use_sim_time:=$([ "$REAL" = 1 ] && echo false || echo true) params_file:=$(acados_config_dir)/explore.yaml nuc:=$NUC slam_box:=$SLAM_BOX"
+    wait_for 600 "acados_legged_controller active" controller_active acados_legged_controller ||
+      stuck "acados_legged_controller not active"
+  else
+    win controller "ros2 launch legged_controllers load_optipessicontroller_launch.xml robot_type:=$ROBOT rviz:=false recompile:=$1 nuc:=$NUC slam_box:=$SLAM_BOX"
+    wait_for 600 "legged_controller active (solver libraries generated first)" controller_active || stuck "legged_controller not active"
+  fi
   # FAST-LIO takes gravity and its frame from the first IMU samples: the robot must stand still before it starts
   echo "  robot standing up: $STAND_WAIT s"
   sleep "$STAND_WAIT"
 }
 
-# ranav_bringup launches: lidar:=sim|real (use_sim_time follows it); people, detector and centerpoint_model reach the
-# included fast_lio_slam_launch.xml from the command line
+# ranav_bringup launches: lidar:=sim|real (use_sim_time follows it); people, detector, centerpoint_model, slam_box and
+# tracker reach the included fast_lio_slam_launch.xml from the command line; --launch-args last, over the others
 bringup() {  # <window> <launch file> <extra launch arguments>
-  win "$1" "ros2 launch ranav_bringup $2 lidar:=$LIDAR people:=$PEOPLE detector:=$DETECTOR centerpoint_model:=$MODEL_DIR $3"
+  win "$1" "ros2 launch ranav_bringup $2 robot_type:=$ROBOT lidar:=$LIDAR people:=$PEOPLE detector:=$DETECTOR centerpoint_model:=$MODEL_DIR slam_box:=$SLAM_BOX tracker:=$TRACKER $3 $LAUNCH_ARGS"
   wait_for 180 "FAST-LIO (/Odometry)" topic_has_message /Odometry nav_msgs/msg/Odometry || stuck "no /Odometry"
 }
 
@@ -1073,19 +1148,49 @@ cmd_start() {
     PEOPLE=false
   fi
   case "$WORLD" in warehouse | empty_room) ;; *) die "--world: warehouse or empty_room" ;; esac
+  case "$TRACKER" in people_tracker | autoware) ;; *) die "--tracker: people_tracker or autoware" ;; esac
+  case "$ROBOT" in aliengo | go2 | as2) ;; *) die "--robot: aliengo, go2 or as2" ;; esac
+  case "$CONTROLLER" in opti-pessi | acados) ;; *) die "--controller: opti-pessi or acados" ;; esac
+  [ "$REAL" = 1 ] && [ "$ROBOT" != aliengo ] && die "--real: the Unitree hardware plugin (legged_unitree_hw, SDK 3.x) has no $ROBOT"
+  # As2 (as2-sim): the Ouster OS1-64 in its head, fast_lio_os1_as2.yaml / terrain_os1_as2.yaml of ranav_bringup
+  [ "$ROBOT" = as2 ] && [ "$SLAM_BOX" = true ] && die "--robot as2: no slam box (its lidar is the Ouster in the head)"
+  if [ "$CONTROLLER" = acados ]; then
+    [ -z "$RECOMPILE" ] || warn "--recompile/--no-recompile: OptiPessiController only, ignored with --controller acados"
+    local acados_cfg="$WS/src/legged_control/acados_legged_controller/config"
+    [ "$ROBOT" = aliengo ] || acados_cfg+="/$ROBOT"
+    [ -f "$acados_cfg/config.yaml" ] || die "--controller acados: no config for $ROBOT ($acados_cfg/config.yaml)"
+    ensure_acados_solver
+  else
+    [ -f "$WS/install/legged_controllers/share/legged_controllers/config/$ROBOT/task.info" ] ||
+      die "--controller opti-pessi: legged_controllers has no config/$ROBOT (task.info, reference.info, ...)"
+  fi
+  if [ "$YOLO" = 1 ]; then
+    [ "$what" = exploration ] || die "--yolo: start exploration only (explore_warehouse_launch.xml yolo:=true)"
+    [ -d "$WS/install/camera_perception" ] || die "--yolo: camera_perception not built (./setup_ranav.sh build --camera)"
+    [ "$PEOPLE" = true ] || warn "--yolo without the lidar people detector: no obstacles outside the camera view"
+  fi
   LIDAR=sim
   if [ "$REAL" = 1 ]; then
     [ "$what" != scenario ] || die "scenarios are simulation only"
     LIDAR=real
   fi
 
-  info "tmux session $SESSION (./setup_ranav.sh attach to see it)"
+  info "tmux session $SESSION (./setup_ranav.sh attach to see it): $ROBOT, controller $CONTROLLER"
+  # Zenoh (RMW_IMPLEMENTATION of the env file): its router first, the nodes find each other through it. Not when one
+  # already runs (another session, or started by hand); stop closes it last
+  if [ "${RMW_IMPLEMENTATION:-}" = rmw_zenoh_cpp ] && ! pgrep -f rmw_zenohd >/dev/null; then
+    win zenoh "ros2 run rmw_zenoh_cpp rmw_zenohd"
+  fi
   case "$what" in
     exploration)
       start_sim "${WORLD}_launch.xml"
       start_controller "${RECOMPILE:-true}"
       # FAST-LIO + SC-PGO + people perception, TARE, the goal bridge, one rviz; SC-PGO writes into $SAVE_DATA
-      bringup explore explore_warehouse_launch.xml "auto_start:=$AUTO_START"
+      # --yolo on the robot: the D435i, depth aligned to color (the simulated one comes with the world)
+      if [ "$YOLO" = 1 ] && [ "$REAL" = 1 ]; then
+        win camera "ros2 launch realsense2_camera rs_launch.py align_depth.enable:=true"
+      fi
+      bringup explore explore_warehouse_launch.xml "auto_start:=$AUTO_START yolo:=$([ "$YOLO" = 1 ] && echo true || echo false)"
       [ "$AUTO_START" = true ] || typed go "ros2 topic pub -1 /start_exploration std_msgs/msg/Bool '{data: true}'"
       cat <<EOF
 
@@ -1140,8 +1245,17 @@ cmd_stop() {
   else
     local w names i end
     mapfile -t names < <(tmux list-windows -t "$SESSION" -F '#{window_name}')
-    # last started first: planners, then SLAM, controller, simulation
+    # The controller first, as an emergency stop: the robot or sim window, whose controller manager runs it, then the
+    # controller window (its spawners and helper nodes); then the last started first: planners, SLAM, ...
+    local order=() name
+    for name in robot sim controller; do
+      for w in "${names[@]}"; do [ "$w" = "$name" ] && order+=("$name"); done
+    done
     for ((i = ${#names[@]} - 1; i >= 0; i--)); do
+      case "${names[i]}" in robot | sim | controller) ;; *) order+=("${names[i]}") ;; esac
+    done
+    names=("${order[@]}")
+    for ((i = 0; i < ${#names[@]}; i++)); do
       w="$SESSION:${names[i]}"
       pane_busy "$w" || continue
       printf '  stopping %s ' "${names[i]}"
@@ -1179,8 +1293,16 @@ while [ $# -gt 0 ]; do
     --no-recompile) RECOMPILE=false ;;
     --auto-start) AUTO_START=true ;;
     --person) PERSON=1 ;;
+    --robot) [ $# -ge 2 ] || die "--robot needs a name"; ROBOT=$2; shift ;;
+    --controller) [ $# -ge 2 ] || die "--controller needs a name"; CONTROLLER=$2; shift ;;
     --cpu-detector) DETECTOR=centerpoint_cpu ;;
     --real) REAL=1 ;;
+    --nuc) NUC=true ;;
+    --slam-box) SLAM_BOX=true ;;
+    --acados) CONTROLLER=acados ;;
+    --tracker) [ $# -ge 2 ] || die "--tracker needs a name"; TRACKER=$2; shift ;;
+    --yolo) YOLO=1 ;;
+    --launch-args) [ $# -ge 2 ] || die "--launch-args needs the arguments, quoted"; LAUNCH_ARGS=$2; shift ;;
     --bashrc) BASHRC=1 ;;
     -h | --help) usage; exit 0 ;;
     -*) die "unknown option $1 (./setup_ranav.sh --help)" ;;

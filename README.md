@@ -1,11 +1,13 @@
 # ranav_ws
 
-Workspace of the RaNAV stack: an Aliengo quadruped, in Gazebo or real, driven by the Opti-Pessi MPC controller, with
-FAST-LIO + SC-PGO mapping, lidar people perception, TARE exploration and far_planner inspections. Our packages are in
-`src/`, third-party code in `third_party/` (both git submodules), the documentation of the packages in `docs/`.
+Workspace of the RaNAV stack: an Aliengo or Go2 quadruped, in Gazebo or real (Aliengo), driven by the Opti-Pessi MPC
+controller (OCS2 `OptiPessiController` or the Acados `AcadosLeggedController`), with FAST-LIO + SC-PGO mapping, lidar
+people perception, TARE exploration and far_planner inspections. Our packages are in `src/`, third-party code in
+`third_party/` (both git submodules), the documentation of the packages in `docs/`.
 
 ## Index
 
+- [Quick commands](#quick-commands)
 - [Requirements](#requirements)
 - [Installation and build](#installation-and-build)
   - [Install everything](#install-everything)
@@ -39,6 +41,156 @@ FAST-LIO + SC-PGO mapping, lidar people perception, TARE exploration and far_pla
 
 ---
 
+## Quick commands
+
+Every terminal, from `~/ranav_ws`:
+
+```bash
+source ~/ranav_ws/ranav_env.sh
+```
+
+### setup_ranav.sh
+
+```bash
+./setup_ranav.sh --help                 # every command and option
+
+# Installation (each step skips what is already there; run it again after a failure)
+./setup_ranav.sh install                # deps, cuda, sources, venv, model, build, env, in this order
+./setup_ranav.sh install --no-cuda      # without CUDA/TensorRT: people detector on the CPU
+./setup_ranav.sh install --camera       # also the camera people detector (camera_perception)
+./setup_ranav.sh install --dry-run      # only print the commands
+./setup_ranav.sh deps                   # apt (ROS 2 Jazzy, Gazebo, ros2_control, ...), pinocchio 3.9.0, rosdep keys
+./setup_ranav.sh cuda                   # CUDA 13.0 + TensorRT 10.13.3 (Jetson: JetPack's); never a GPU driver
+./setup_ranav.sh sources                # submodules and repositories on their branch (local changes are left alone)
+./setup_ranav.sh venv                   # .venv with open3d and onnxruntime
+./setup_ranav.sh model                  # CenterPoint model in models/
+./setup_ranav.sh env                    # write ranav_env.sh and the Fast DDS profile
+./setup_ranav.sh env --bashrc           # print the line for ~/.bashrc
+
+# Build (static Acados, then colcon, Release)
+./setup_ranav.sh build                  # whole stack, Acados solver of the Aliengo
+./setup_ranav.sh build --robot go2      # whole stack, Acados solver of the Go2
+./setup_ranav.sh build --no-cuda        # without the TensorRT people detector packages
+
+# Runs: a tmux session, one window per launch, each step waited for
+./setup_ranav.sh start exploration [--robot go2] [--controller acados] [--auto-start]
+./setup_ranav.sh start inspection  [--robot go2] [--controller acados] [--auto-start]
+./setup_ranav.sh start scenario <1-4> [--robot go2] [--controller acados] [--person]
+./setup_ranav.sh start exploration --real   # the real Aliengo, asks before standing it up
+./setup_ranav.sh attach                 # see the windows (Ctrl-b n / Ctrl-b p, Ctrl-b d detach)
+./setup_ranav.sh stop                   # Ctrl-C to every window, last first, then close the session
+```
+
+| Option of `start` | |
+|---|---|
+| `--robot aliengo\|go2\|as2` | Robot (default `aliengo`). `as2`: Ouster OS1-64 in the head, simulation only, no slam box; needs the controller's `config/as2` |
+| `--controller opti-pessi\|acados` | Controller (default `opti-pessi`, OCS2); `acados` rebuilds `acados_legged_controller` if its solver is the other robot's |
+| `--world warehouse\|empty_room` | World of exploration and inspection (default `warehouse`) |
+| `--auto-start` | Explore or inspect at once |
+| `--gui` | Gazebo with its window (default headless) |
+| `--no-people`, `--cpu-detector` | No people detection; the detector on the CPU |
+| `--recompile`, `--no-recompile` | OCS2 only: regenerate its CppAD libraries (default yes for exploration and inspection) |
+| `--person` | Scenario: the obstacle is the Gazebo person, found by the lidar |
+| `--real` | The real robot (Aliengo only) |
+
+Environment: `RANAV_SESSION` (tmux session, default `ranav`), `STAND_WAIT` (seconds to stand before FAST-LIO, default
+10), `JOBS` (compile jobs), `ROS_DOMAIN_ID`, `GIT_PROTOCOL=ssh`.
+
+### Switch between Aliengo and Go2
+
+| Controller | What changes with the robot | Command |
+|---|---|---|
+| `OptiPessiController` (OCS2) | nothing to build: `robot_type` picks the files at launch, the CppAD libraries of a new robot are generated at the first start (~5 s a size) | `robot_type:=go2` / `robot_type:=aliengo` on the launches |
+| `AcadosLeggedController` | its solver is compiled in, one robot at a time: rebuild only this package (~20 s) | below |
+
+```bash
+# Acados -> Go2
+colcon build --symlink-install --packages-select acados_legged_controller \
+  --cmake-args -DCMAKE_BUILD_TYPE=Release -DACADOS_GENERATED_DIR=c_generated_code_go2
+# Acados -> Aliengo
+colcon build --symlink-install --packages-select acados_legged_controller \
+  --cmake-args -DCMAKE_BUILD_TYPE=Release -DACADOS_GENERATED_DIR=c_generated_code
+# Which one is installed now
+cat install/acados_legged_controller/share/acados_legged_controller/acados_generated_dir
+```
+
+`setup_ranav.sh start --controller acados` checks that file and does this rebuild by itself when it is the other
+robot's. Leave out `--symlink-install` if the package was first built without it ([Step by step](#step-by-step)).
+
+### Whole runs (tmux session)
+
+| Run | Aliengo, OCS2 | Go2, OCS2 | Go2, Acados |
+|---|---|---|---|
+| Warehouse exploration | `./setup_ranav.sh start exploration` | `... --robot go2` | `... --robot go2 --controller acados` |
+| Inspection | `./setup_ranav.sh start inspection` | `... --robot go2` | `... --robot go2 --controller acados` |
+| Gazebo scenario 1-4 | `./setup_ranav.sh start scenario 4` | `... --robot go2` | `... --robot go2 --controller acados` |
+
+`--controller acados` without `--robot` is the Aliengo with Acados. Add `--auto-start` to explore or inspect at once,
+`--gui` for the Gazebo window, `--no-people` without people detection ([all options](#a-whole-run-with-setup_ranavsh)).
+
+```bash
+./setup_ranav.sh attach                 # see the windows (Ctrl-b n / Ctrl-b p, Ctrl-b d detach)
+./setup_ranav.sh stop                   # Ctrl-C to every window, then close the session
+ros2 topic pub -1 /start_exploration std_msgs/msg/Bool "{data: true}"   # start the exploration (without --auto-start)
+```
+
+The exploration writes the map into `src/map_generator/save_data`, replacing the one there.
+
+### The same by hand (one terminal each)
+
+```bash
+R=go2                                                      # or aliengo
+A=$(ros2 pkg prefix --share acados_legged_controller)/config/go2   # Aliengo: .../config
+
+# 1. world: warehouse_launch.xml, empty_room_launch.xml, scenario_room_launch.xml, empty_world_launch.xml
+ros2 launch legged_unitree_description warehouse_launch.xml robot_type:=$R                                # OCS2
+ros2 launch legged_unitree_description warehouse_launch.xml robot_type:=$R controllers_yaml:=$A/ros2_controllers.yaml  # Acados
+
+# 2. controller
+ros2 launch legged_controllers load_optipessicontroller_launch.xml robot_type:=$R rviz:=false                # OCS2
+ros2 launch acados_legged_controller load_controller_launch.xml robot_type:=$R rviz:=false params_file:=$A/explore.yaml  # Acados
+
+# 3. what to do: exploration, or a Gazebo scenario
+ros2 launch ranav_bringup explore_warehouse_launch.xml robot_type:=$R auto_start:=true
+ros2 run opti_pessi_interface opti_pessi_scenario.py 4
+```
+
+Robot standing still before step 3 (FAST-LIO takes gravity from the first IMU samples).
+
+### Goals by hand
+
+```bash
+# OCS2 and Acados: the goal of the planners (odom), the Acados launch relays it to /goal_pose
+ros2 topic pub -1 /opti_pessi/goal visualization_msgs/msg/MarkerArray \
+  "{markers: [{header: {frame_id: odom}, action: 0, pose: {position: {x: 2.0, y: 0.0}, orientation: {w: 1.0}}}]}"
+# Acados directly
+ros2 topic pub -1 /goal_pose geometry_msgs/msg/PoseStamped \
+  "{header: {frame_id: odom}, pose: {position: {x: 2.0, y: 0.0}, orientation: {w: 1.0}}}"
+```
+
+### Tune or regenerate the Acados solver
+
+Values of the Go2: `src/legged_control/acados_legged_controller/config/go2/config.yaml` (tuning notes in its header);
+Aliengo: `config/config.yaml`. Weights, limits, `N_horizon`, `N_OBS_MAX` and `max_iter` are compiled in: after editing
+them, regenerate and rebuild. This needs an Acados Python environment (`acados_template`, a shared Acados build and
+`t_renderer`), which `setup_ranav.sh` does not install.
+
+```bash
+cd src/legged_control/acados_legged_controller/scripts
+python3 model_gen.py --config ../config/go2/config.yaml --out ../c_generated_code_go2   # Go2
+python3 model_gen.py                                                                     # Aliengo (c_generated_code)
+# closed loop on the LIP, Gazebo scenarios 1-4 plus one with the obstacle on the way, before Gazebo
+python3 closed_loop.py --config ../config/go2/config.yaml --build --delay 0.02 --scenarios 1 2 3 4 5
+python3 closed_loop.py --config ../config/go2/config.yaml --build --set limits.v_min_x=0.3 --scenarios 4
+cd ~/ranav_ws   # then the rebuild of "Switch between Aliengo and Go2"
+```
+
+Controller-only values (`controller.*`, `simulation.goal_tolerance`, `heading.*`, `obstacle_types`) are read at start:
+no regeneration; no rebuild either if the package was built with `--symlink-install` (else
+`colcon build --packages-select acados_legged_controller` to install the edited file).
+
+---
+
 ## Requirements
 
 | | |
@@ -52,7 +204,17 @@ FAST-LIO + SC-PGO mapping, lidar people perception, TARE exploration and far_pla
 | Real robot | Ethernet to the robot on 192.168.123.0/24 (robot at 192.168.123.10); a wired port at 192.168.1.10 for the Airy lidar (192.168.1.200) |
 
 The real robot and the Jetson build also need changes to `legged_control` and `ocs2` that are in none of their pushed
-branches yet (`./setup_ranav.sh --help` lists them); the x86 simulation does not.
+branches yet (`./setup_ranav.sh --help` lists them); the x86 simulation does not. They are in this workspace's working
+copies, uncommitted:
+
+| Repository | Change |
+| --- | --- |
+| `legged_control` | `legged_unitree_hw/launch/real_robot_launch.xml` (the launch of `start --real`, `robot_type` defaults to aliengo) |
+| `legged_control` | `legged_unitree_hw` `/contact` in the controllers' foot order LF, LH, RF, RH (it was the SDK order FR, FL, RR, RL) |
+| `legged_control` | `legged_unitree_hw/CMakeLists.txt`: Unitree SDK per architecture (`UNITREE_ARCH`; arm64 has only SDK 3.3.1) |
+| `ocs2` | `blasfeo_catkin` / `hpipm_catkin`: ARMv8 / GENERIC targets on aarch64 (x86 unchanged) |
+
+A fresh clone gets them only once they are pushed.
 
 Besides the apt packages, the installation brings:
 
@@ -180,6 +342,10 @@ Changes to the Acados source need `./setup_ranav.sh build` to update its static 
 definition also need `src/legged_control/acados_legged_controller/scripts/model_gen.py` run with the project's Acados
 Python environment before rebuilding; goals and obstacle inputs do not need regeneration.
 
+The solver is compiled in for one robot: `-DACADOS_GENERATED_DIR=c_generated_code` (Aliengo, the default) or
+`c_generated_code_go2` (Go2), see [Switch between Aliengo and Go2](#switch-between-aliengo-and-go2).
+`./setup_ranav.sh build --robot go2` builds the Go2 one.
+
 ---
 
 ## Usage
@@ -210,7 +376,14 @@ and the controller manager up, controller active, robot standing, FAST-LIO runni
 | `--auto-start` | Explore or inspect at once, without `/start_exploration` or the **Start inspection** button |
 | `--recompile`, `--no-recompile` | Generate the Opti-Pessi solver libraries again, or not (default: yes for exploration and inspection, no for scenarios) |
 | `--person` | Scenario: the obstacle is the Gazebo person, found by the lidar pipeline ([section 2.2](#22-obstacle-as-a-person-in-gazebo)) |
-| `--real` | The real robot instead of Gazebo; asks before the controller stands it up ([Requirements](#requirements)) |
+| `--real` | The real robot instead of Gazebo; asks before the controller stands it up ([Requirements](#requirements)); Aliengo only |
+| `--robot go2` | The Go2 instead of the Aliengo (`robot_type` of the world, controller and `ranav_bringup` launches) |
+| `--controller acados` | `AcadosLeggedController` instead of `OptiPessiController`, with the robot's files of `acados_legged_controller/config` (Go2: `config/go2`). Its solver is compiled in, one robot at a time: `start` rebuilds `acados_legged_controller` when the installed one is the other robot's (`build --robot go2` builds the Go2 one) |
+
+```bash
+./setup_ranav.sh start exploration --robot go2 --controller acados --auto-start
+./setup_ranav.sh start scenario 4 --robot go2 --controller acados
+```
 
 `RANAV_SESSION` names the tmux session (default `ranav`), `STAND_WAIT` gives the robot that many seconds to stand
 before FAST-LIO starts (default 10). The sections below start the same launches by hand, with all their options.
@@ -637,8 +810,10 @@ ros2 topic pub --once /goal_pose geometry_msgs/msg/PoseStamped \
 '{header: {frame_id: odom}, pose: {position: {x: 2.0, y: 0.0, z: 0.0}, orientation: {w: 1.0}}}'
 ```
 
-To use Acados with the RaNAV planner, select its controller configuration when starting Gazebo, then launch its
-controller and goal relay:
+To use Acados with the RaNAV planner, `./setup_ranav.sh start exploration --controller acados [--robot go2]` starts all
+of it ([A whole run with setup_ranav.sh](#a-whole-run-with-setup_ranavsh)); by hand, select its controller configuration when starting Gazebo, then launch its
+controller and goal relay (Go2: `robot_type:=go2` everywhere, `config/go2/ros2_controllers.yaml` and
+`params_file:=.../config/go2/explore.yaml`, the Go2 solver built: `acados_legged_controller/instruction.md`):
 
 ```bash
 # Terminal 1: warehouse simulation configured for Acados

@@ -53,7 +53,13 @@ add_executable(opti_pessi_obstacle_bridge src/opti_pessi_obstacle_bridge.cpp)
 target_link_libraries(opti_pessi_obstacle_bridge opti_pessi_obstacles)
 ament_target_dependencies(opti_pessi_obstacle_bridge rclcpp tf2 tf2_ros)
 
-install(TARGETS opti_pessi_goal_bridge opti_pessi_obstacle_bridge DESTINATION lib/${PROJECT_NAME})
+# The camera and lidar obstacles of OptiPessi merged into one set
+add_executable(opti_pessi_obstacle_fusion src/opti_pessi_obstacle_fusion.cpp)
+target_link_libraries(opti_pessi_obstacle_fusion opti_pessi_obstacles)
+ament_target_dependencies(opti_pessi_obstacle_fusion rclcpp tf2 tf2_ros)
+
+install(TARGETS opti_pessi_goal_bridge opti_pessi_obstacle_bridge opti_pessi_obstacle_fusion
+  DESTINATION lib/${PROJECT_NAME})
 install(PROGRAMS
   scripts/tare_finish_merge_map.py
   scripts/far_inspection_goals.py

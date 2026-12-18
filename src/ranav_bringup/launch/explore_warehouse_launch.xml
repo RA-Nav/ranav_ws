@@ -34,6 +34,10 @@
   <arg name="use_sim_time" default="$(eval &quot;'$(var lidar)' == 'sim'&quot;)" description="Default: true with lidar:=sim, false with lidar:=real"/>
   <arg name="people" default="true" description="Detect and track people and keep them out of the SC-PGO and TARE scans (fast_lio_slam_launch.xml)"/>
   <arg name="tracker" default="people_tracker" description="With people: who tracks the people OptiPessi keeps out of: people_tracker (lidar_perception) or autoware (autoware_multi_object_tracker, with ranav_mission opti_pessi_obstacle_bridge), see fast_lio_slam_launch.xml"/>
+  <arg name="yolo" default="false" description="People from the camera too: camera_perception yolo26_rgbd_detect on the D435i (real: realsense2_camera with align_depth.enable:=true) gives the obstacles of OptiPessi in the 69.4 deg cone in front of the camera (its color imager), the lidar tracker all the others (ranav_mission opti_pessi_obstacle_fusion); the lidar people_tracker still takes them out of the scans. Needs people:=true for the lidar side"/>
+  <arg name="yolo_use_gpu" default="false" description="With yolo: CUDA through ONNX Runtime. Only on a machine with an NVIDIA GPU: without one the GPU build of ONNX Runtime dies with a bus error instead of falling back to the CPU"/>
+  <arg name="yolo_process_every_n" default="1" description="With yolo: run the model on one image pair out of n (raise it if the CPU cannot keep up)"/>
+  <arg name="yolo_threads" default="2" description="With yolo: CPUs the detector may use (0: all; ONNX Runtime alone takes 6 threads), to bound the power it draws"/>
   <arg name="terrain" default="true" description="Run terrainAnalysis and terrainAnalysisExt (false if already running)"/>
   <arg name="rviz" default="true"/>
   <arg name="tare_config" default="$(find-pkg-share ranav_bringup)/config/tare_aliengo.yaml" description="TARE parameters file"/>
@@ -60,6 +64,7 @@
       <arg name="pgo" value="true"/>
       <arg name="people" value="$(var people)"/>
       <arg name="tracker" value="$(var tracker)"/>
+      <arg name="opti_pessi_obstacles_topic" value="$(eval &quot;'/opti_pessi/obstacles/lidar' if '$(var yolo)' == 'true' else '/opti_pessi/obstacles'&quot;)"/>
       <arg name="rviz" value="false"/>
       <arg name="save_directory" value="$(var save_directory)"/>
     </include>
@@ -145,6 +150,36 @@
     <param name="exits" value="$(var exits)"/>
     <param name="sweep" value="$(var finish_sweep)"/>
   </node>
+
+  <!-- With yolo: camera and lidar at once. The controller replaces its obstacles with each message, so each one
+       publishes on its own topic (the lidar one through fast_lio_slam_launch.xml above) and
+       opti_pessi_obstacle_fusion sends /opti_pessi/obstacles: the camera ones, and the lidar ones outside the cone of
+       69.4 deg in front of the camera (the color imager the detector sees with, fixed in the node). When the camera
+       stops publishing (max_age) the lidar ones go through whole. The D435i topics: /camera/camera/... of realsense2_camera, /camera/... of the simulated one. -->
+  <group if="$(var yolo)">
+    <let name="camera_ns" value="$(eval &quot;'/camera/camera' if '$(var lidar)' == 'real' else '/camera'&quot;)"/>
+    <node pkg="camera_perception" exec="yolo26_rgbd_detect" name="yolo26_rgbd_detect" output="screen">
+      <param name="use_sim_time" value="$(var use_sim_time)"/>
+      <param name="rgb_topic" value="$(var camera_ns)/color/image_raw"/>
+      <param name="depth_topic" value="$(var camera_ns)/aligned_depth_to_color/image_raw"/>
+      <param name="info_topic" value="$(var camera_ns)/color/camera_info"/>
+      <param name="model" value="yolo26n.onnx"/>
+      <param name="classes" value="[person]"/>
+      <param name="use_gpu" value="$(var yolo_use_gpu)"/>
+      <param name="process_every_n" value="$(var yolo_process_every_n)"/>
+      <param name="threads" value="$(var yolo_threads)"/>
+      <param name="show" value="false"/>
+      <param name="obstacles_frame" value="odom"/>
+      <param name="obstacles_topic" value="/opti_pessi/obstacles/camera"/>
+    </node>
+    <node pkg="ranav_mission" exec="opti_pessi_obstacle_fusion" name="opti_pessi_obstacle_fusion" output="screen">
+      <param name="use_sim_time" value="$(var use_sim_time)"/>
+      <param name="camera_topic" value="/opti_pessi/obstacles/camera"/>
+      <param name="lidar_topic" value="/opti_pessi/obstacles/lidar"/>
+      <param name="obstacles_topic" value="/opti_pessi/obstacles"/>
+      <param name="camera_frame" value="camera_color_frame"/>
+    </node>
+  </group>
 
   <!-- With exits: exit sign landmarks (exit_inspection/launch/exit_detection_launch.xml); the sightings go to SC-PGO's
        save_directory, finalize_exits.py turns them into exits.yaml when the finish node above has merged the map. -->
